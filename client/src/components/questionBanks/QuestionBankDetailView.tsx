@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAdmin } from '../../contexts/AdminContext';
 import { useQuestionBanks } from '../../hooks/useQuestionBanks';
-import { QuestionBank, QuestionForm } from '../../types/admin';
+import { QuestionBank, QuestionForm, Question } from '../../types/admin';
 import AddQuestionModal from '../modals/AddQuestionModal';
 import EditQuestionBankModal from '../modals/EditQuestionBankModal';
 import EditQuestionModal from '../modals/EditQuestionModal';
 import ImportCSVModal from '../modals/ImportCSVModal';
 import ImportResultModal from '../modals/ImportResultModal';
+import Pagination from '../common/Pagination';
+import api from '../../utils/axiosConfig';
 
 interface QuestionBankDetailViewProps {
 	questionBank: QuestionBank;
@@ -19,6 +21,15 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 	React.useEffect(() => {
 		i18n.loadNamespaces(['admin', 'translation', 'question']).catch(() => {});
 	}, [i18n]);
+
+	// Pagination state
+	const [currentPage, setCurrentPage] = useState(1);
+	const [totalPages, setTotalPages] = useState(1);
+	const [totalQuestions, setTotalQuestions] = useState(0);
+	const [paginatedQuestions, setPaginatedQuestions] = useState<Question[]>([]);
+	const [questionsLoading, setQuestionsLoading] = useState(false);
+	const questionsPerPage = 50;
+
 	const {
 		setSelectedQuestionBankDetail,
 		setQuestionBankDetailTab,
@@ -50,7 +61,6 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 		points: 1,
 		isRequired: false,
 	});
-	// Removed local edit question bank state; rely on context state instead
 	// Local state for CSV import
 	const [showImportCSVModal, setShowImportCSVModal] = useState(false);
 	const [showImportResultModal, setShowImportResultModal] = useState(false);
@@ -71,6 +81,44 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 		correctAnswer: undefined,
 		points: 1,
 		isRequired: false,
+	};
+
+	// Load questions with pagination
+	useEffect(() => {
+		loadQuestions();
+	}, [currentPage, qb._id]);
+
+	const loadQuestions = async () => {
+		setQuestionsLoading(true);
+		try {
+			const response = await api.get(
+				`/api/admin/question-banks/${qb._id}/questions?page=${currentPage}&limit=${questionsPerPage}`
+			);
+			const data = response.data;
+
+			setPaginatedQuestions(data.questions || []);
+			setTotalPages(data.pagination?.totalPages || 1);
+			setTotalQuestions(data.pagination?.totalQuestions || 0);
+		} catch (error) {
+			console.error('Error loading questions:', error);
+			// Fallback to original questions if API fails
+			const fallbackQuestions = qb.questions || [];
+			const startIndex = (currentPage - 1) * questionsPerPage;
+			const endIndex = startIndex + questionsPerPage;
+			setPaginatedQuestions(fallbackQuestions.slice(startIndex, endIndex));
+			setTotalPages(Math.ceil(fallbackQuestions.length / questionsPerPage));
+			setTotalQuestions(fallbackQuestions.length);
+		} finally {
+			setQuestionsLoading(false);
+		}
+	};
+
+	const handlePageChange = (page: number) => {
+		setCurrentPage(page);
+	};
+
+	const refreshQuestions = () => {
+		loadQuestions();
 	};
 
 	const handleQuestionBankBackToList = () => {
@@ -267,6 +315,7 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 			setLoading(true);
 			await updateQuestionBankQuestion(qb._id, editingQuestionIndex, form);
 			cancelEditQuestionBankQuestion();
+			refreshQuestions(); // Refresh paginated data
 			setLoading(false);
 		} catch {
 			setError('Failed to save question. Please try again.');
@@ -293,6 +342,7 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 				},
 			}));
 			setShowAddQuestionModal(false);
+			refreshQuestions(); // Refresh paginated data
 
 			setLoading(false);
 		} catch (err: any) {
@@ -327,8 +377,8 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 			if (response.ok) {
 				// Update the question bank data
 				if (data.questionBank) {
-					// Trigger a refresh of the question bank data
-					window.location.reload();
+					// Refresh paginated data instead of full page reload
+					refreshQuestions();
 				}
 
 				setImportResult({
@@ -382,7 +432,7 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 							<div className='flex items-center gap-4 text-sm text-gray-500'>
 								<span>
 									{t('questionBanks.meta.questionsCount', 'Questions')}:{' '}
-									{qb.questions?.length || 0}
+									{totalQuestions || qb.questions?.length || 0}
 								</span>
 								<span>
 									{t('questionBanks.meta.created', 'Created')}:{' '}
@@ -419,7 +469,7 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 						<div className='flex justify-between items-center'>
 							<h4 className='font-semibold text-gray-800'>
 								{t('questionBanks.questions', 'Questions')} (
-								{qb.questions?.length || 0})
+								{totalQuestions || qb.questions?.length || 0})
 							</h4>
 							<div className='flex gap-2'>
 								<button
@@ -446,15 +496,20 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 
 					{/* Questions List */}
 					<div className='pt-4 mt-4'>
-						{qb.questions && qb.questions.length > 0 ? (
+						{questionsLoading ? (
+							<div className='flex items-center justify-center py-8'>
+								<div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600'></div>
+								<span className='ml-2 text-gray-600'>Loading questions...</span>
+							</div>
+						) : paginatedQuestions && paginatedQuestions.length > 0 ? (
 							<div className='space-y-4'>
-								{qb.questions.map((q, idx) => (
-									<div key={idx} className='bg-gray-50 rounded-lg p-4'>
+								{paginatedQuestions.map((q, idx) => (
+									<div key={q._id || idx} className='bg-gray-50 rounded-lg p-4'>
 										<div className='flex justify-between items-start mb-2'>
 											<div className='flex-1'>
 												<div className='mb-1'>
 													<span className='font-medium text-gray-800'>
-														{idx + 1}. {q.text}
+														{(currentPage - 1) * questionsPerPage + idx + 1}. {q.text}
 													</span>
 												</div>
 												<div className='flex items-center gap-2 flex-wrap'>
@@ -523,9 +578,13 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 											<div className='flex items-center gap-2'>
 												<button
 													className='btn-secondary text-sm px-3 py-1'
-													onClick={() =>
-														startEditQuestionBankQuestion(qb._id, idx)
-													}
+													onClick={() => {
+														// Find the question in the original question bank by ID
+														const originalIndex = qb.questions.findIndex(originalQ => originalQ._id === q._id);
+														if (originalIndex !== -1) {
+															startEditQuestionBankQuestion(qb._id, originalIndex);
+														}
+													}}
 												>
 													{t('buttons.edit', {
 														ns: 'translation',
@@ -534,9 +593,14 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 												</button>
 												<button
 													className='px-3 py-1 bg-red-600 hover:bg-red-700 text-white text-sm rounded-lg transition-colors'
-													onClick={() =>
-														deleteQuestionBankQuestion(qb._id, idx)
-													}
+													onClick={async () => {
+														// Find the question in the original question bank by ID
+														const originalIndex = qb.questions.findIndex(originalQ => originalQ._id === q._id);
+														if (originalIndex !== -1) {
+															await deleteQuestionBankQuestion(qb._id, originalIndex);
+															refreshQuestions(); // Refresh paginated data
+														}
+													}}
 												>
 													{t('buttons.delete', {
 														ns: 'translation',
@@ -649,6 +713,18 @@ const QuestionBankDetailView: React.FC<QuestionBankDetailViewProps> = ({ questio
 							<p className='text-gray-500 text-sm'>
 								{t('questionBanks.noQuestions', 'No questions added yet.')}
 							</p>
+						)}
+
+						{/* Pagination */}
+						{!questionsLoading && totalPages > 1 && (
+							<Pagination
+								currentPage={currentPage}
+								totalPages={totalPages}
+								totalItems={totalQuestions}
+								itemsPerPage={questionsPerPage}
+								onPageChange={handlePageChange}
+								className='border-t border-gray-200 mt-6 pt-4'
+							/>
 						)}
 					</div>
 				</div>
